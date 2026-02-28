@@ -32,42 +32,70 @@ exports.getShareholders = async (req, res) => {
             // 1. Get all member accounts for this loan
             const memberAccounts = await CurrentAccount.find({
               loan: loan._id,
-              accountType: "person"
+              accountType: "person",
             });
 
-            // 2. Sum up interest from UNPAID installments
+            // NEW FORMULA Logic
+            const numInstallments = loan.numberOfInstallments;
+            const numShareholders = loan.shareholders.length;
+            const totalLoanReturn = (loan.installments || []).reduce(
+              (sum, inst) => sum + inst.amount,
+              0
+            );
+            const actualTotalReturn =
+              totalLoanReturn || loan.amount * (1 + 0.15 * numInstallments);
+
+            const totalLoanCapital =
+              actualTotalReturn / (0.15 * numInstallments + 1);
+            const totalLoanInterest = actualTotalReturn - totalLoanCapital;
+
+            // Share per shareholder for the whole loan
+            const totalInterestPerShareholder =
+              totalLoanInterest / numShareholders;
+
             let loanRemainingInterest = 0;
-            const rate = (loan.interestRate || 15) / 100;
 
             if (memberAccounts.length > 0) {
-              memberAccounts.forEach(acc => {
-                // Count pending checks (or overdue)
-                const pendingCount = (acc.installments || []).filter(i => i.status !== 'paid').length;
-                // Interest per installment = Principal * Rate
-                // Principal for this person = acc.totalAmount
-                const interestPerInstallment = acc.totalAmount * rate;
-                loanRemainingInterest += (interestPerInstallment * pendingCount);
+              memberAccounts.forEach((acc) => {
+                // Count pending installments
+                const pendingInstallments = (acc.installments || []).filter(
+                  (i) => i.status !== "paid"
+                );
+
+                pendingInstallments.forEach((inst) => {
+                  // Fraction of the total return this installment represents
+                  const paidSoFar = inst.amountPaid || 0;
+                  const remainingAmount = Math.max(0, inst.amount - paidSoFar);
+                  const installmentFraction =
+                    remainingAmount / actualTotalReturn;
+
+                  // Shareholder Interest from this one person's installment = (TotalInterest/NumSH) * (InstallmentAmount / TotalReturn)
+                  loanRemainingInterest +=
+                    totalInterestPerShareholder *
+                    (remainingAmount / actualTotalReturn);
+                });
               });
             } else {
-              // Fallback if no person accounts (legacy or error), use Group Account projection
-              // Assuming Group Account reflects reality (or is virtualized, but here we query DB)
-              // This might be tricky if virtualization is only in controller response.
-              // Let's rely on Loan definition if no member accounts found.
-              // Pending Installments of the Loan itself?
-              // The Loan model doesn't track payments directly, GroupAccount does.
-              const groupAccount = await CurrentAccount.findOne({ loan: loan._id, accountType: 'group' });
+              // Fallback for legacy
+              const groupAccount = await CurrentAccount.findOne({
+                loan: loan._id,
+                accountType: "group",
+              });
               if (groupAccount) {
-                const pendingCount = (groupAccount.installments || []).filter(i => i.status !== 'paid').length;
-                // But wait, groupAccount status might not be synced.
-                // If we have no Person Accounts, then Group Account is the source of truth.
-                const interestPerInstallment = loan.amount * rate;
-                loanRemainingInterest += (interestPerInstallment * pendingCount);
+                const pendingInstallments = (
+                  groupAccount.installments || []
+                ).filter((i) => i.status !== "paid");
+                pendingInstallments.forEach((inst) => {
+                  const paidSoFar = inst.amountPaid || 0;
+                  const remainingAmount = Math.max(0, inst.amount - paidSoFar);
+                  loanRemainingInterest +=
+                    totalInterestPerShareholder *
+                    (remainingAmount / actualTotalReturn);
+                });
               }
             }
 
-            // 3. Shareholder's portion
-            const shareFraction = contrib.contributionAmount / loan.amount;
-            projectedProfit += loanRemainingInterest * shareFraction;
+            projectedProfit += loanRemainingInterest;
           }
         }
 
@@ -199,19 +227,30 @@ exports.getShareholderAccount = async (req, res) => {
         const loanStatus = loan.status; // Active, Paid, Default
         const groupName = loan.group?.name || "Grupo no encontrado";
 
-        // Calculate profit
-        const rate = (loan.interestRate || 15) / 100;
-        const totalInterest = loan.amount * rate * loan.numberOfInstallments;
-        const shareFraction = contrib.contributionAmount / loan.amount;
-        const interest = totalInterest * shareFraction;
-        const futureCollection = contrib.contributionAmount + interest;
+        // Calculate profit using NEW FORMULA
+        const numInstallments = loan.numberOfInstallments;
+        const numShareholders = loan.shareholders.length;
+        const totalLoanReturn = (loan.installments || []).reduce(
+          (sum, inst) => sum + inst.amount,
+          0
+        );
+        const actualTotalReturn =
+          totalLoanReturn || loan.amount * (1 + 0.15 * numInstallments);
+
+        const totalLoanCapital =
+          actualTotalReturn / (0.15 * numInstallments + 1);
+        const totalLoanInterest = actualTotalReturn - totalLoanCapital;
+
+        const capital = totalLoanCapital / numShareholders;
+        const interest = totalLoanInterest / numShareholders;
+        const futureCollection = capital + interest;
 
         contributions.push({
           loanId: loan._id,
           groupName,
           groupId: loan.group?._id,
           contributionAmount: contrib.contributionAmount,
-          capital: contrib.contributionAmount,
+          capital: capital,
           interest: interest,
           futureCollection,
           loanStatus,
@@ -310,10 +349,19 @@ exports.getShareholderProfits = async (req, res) => {
 
     for (const payment of payments) {
       const loan = payment.loan;
-      // If projected, we should use the remaining amount (for partials)
-      // For realized, we use the full amount (verified by verification that it's paid? actually aggregate above matches PAID ones.
-      // Wait, if realized, we want the amount THAT WAS PAID. 
-      // If projected, we want the amount REAMINING.
+      const numInstallments = loan.numberOfInstallments;
+      const numShareholders = loan.shareholders.length;
+
+      // Calculate Total Loan Return (sum of all group installments)
+      const totalLoanReturn = (loan.installments || []).reduce(
+        (sum, inst) => sum + inst.amount,
+        0
+      );
+      const actualTotalReturn =
+        totalLoanReturn || loan.amount * (1 + 0.15 * numInstallments);
+
+      const totalLoanCapital = actualTotalReturn / (0.15 * numInstallments + 1);
+      const totalLoanInterest = actualTotalReturn - totalLoanCapital;
 
       let amountToProcess = payment.installmentAmount;
 
@@ -321,31 +369,19 @@ exports.getShareholderProfits = async (req, res) => {
         const paidSoFar = payment.amountPaid || 0;
         amountToProcess = Math.max(0, payment.installmentAmount - paidSoFar);
       }
-      // For realized, the filter is status="paid". 
-      // If status="paid", presumably full amount was paid.
-      // But if we ever support partial realized profit... complexity increases.
-      // The current logic for realized assumes full installment is paid.
 
       const amount = amountToProcess;
+      const paymentFraction = amount / actualTotalReturn;
 
-      // Calculate Interest Fraction & Capital Fraction
-      const rate = (loan.interestRate || 15) / 100;
-      // Formula: Installment = P_installment * (1 + rate)
-      // So P_installment = Installment / (1 + rate)
-      const capitalPart = amount / (1 + rate);
-      const interestPart = amount - capitalPart;
+      // Shares per shareholder for this payment
+      const capitalSharePerShareholder =
+        (totalLoanCapital / numShareholders) * paymentFraction;
+      const interestSharePerShareholder =
+        (totalLoanInterest / numShareholders) * paymentFraction;
 
       // Distribute to shareholders
       for (const share of loan.shareholders) {
         const shareholderId = share.shareholder.toString();
-        const contribution = share.contributionAmount;
-        const totalPrincipal = loan.amount;
-
-        // Share of the loan
-        const shareFraction = contribution / totalPrincipal;
-
-        const profitShare = interestPart * shareFraction;
-        const capitalShare = capitalPart * shareFraction;
 
         if (!shareholderProfits[shareholderId]) {
           shareholderProfits[shareholderId] = {
@@ -356,16 +392,16 @@ exports.getShareholderProfits = async (req, res) => {
           };
         }
 
-        shareholderProfits[shareholderId].totalProfit += profitShare;
-        shareholderProfits[shareholderId].totalCapitalRecovered += capitalShare;
+        shareholderProfits[shareholderId].totalProfit += interestSharePerShareholder;
+        shareholderProfits[shareholderId].totalCapitalRecovered += capitalSharePerShareholder;
 
         shareholderProfits[shareholderId].details.push({
           loanId: loan._id,
           paidDate: payment.paidDate,
           dueDate: payment.dueDate,
-          profit: profitShare,
-          capitalRecovered: capitalShare,
-          installmentAmount: amount * shareFraction, // Share of total installment
+          profit: interestSharePerShareholder,
+          capitalRecovered: capitalSharePerShareholder,
+          installmentAmount: amount / numShareholders, // Share of this specific payment
         });
       }
     }
