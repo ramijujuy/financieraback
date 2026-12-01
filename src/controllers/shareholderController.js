@@ -37,16 +37,17 @@ exports.getShareholders = async (req, res) => {
 
             // NEW FORMULA Logic
             const numInstallments = loan.numberOfInstallments;
+            const monthlyInterest = (loan.interestRate ?? 15) / 100;
             const numShareholders = loan.shareholders.length;
             const totalLoanReturn = (loan.installments || []).reduce(
               (sum, inst) => sum + inst.amount,
               0
             );
             const actualTotalReturn =
-              totalLoanReturn || loan.amount * (1 + 0.15 * numInstallments);
+              totalLoanReturn || loan.amount * (1 + monthlyInterest * numInstallments);
 
             const totalLoanCapital =
-              actualTotalReturn / (0.15 * numInstallments + 1);
+              actualTotalReturn / (monthlyInterest * numInstallments + 1);
             const totalLoanInterest = actualTotalReturn - totalLoanCapital;
 
             // Share per shareholder for the whole loan
@@ -229,16 +230,17 @@ exports.getShareholderAccount = async (req, res) => {
 
         // Calculate profit using NEW FORMULA
         const numInstallments = loan.numberOfInstallments;
+        const monthlyInterest = (loan.interestRate ?? 15) / 100;
         const numShareholders = loan.shareholders.length;
         const totalLoanReturn = (loan.installments || []).reduce(
           (sum, inst) => sum + inst.amount,
           0
         );
         const actualTotalReturn =
-          totalLoanReturn || loan.amount * (1 + 0.15 * numInstallments);
+          totalLoanReturn || loan.amount * (1 + monthlyInterest * numInstallments);
 
         const totalLoanCapital =
-          actualTotalReturn / (0.15 * numInstallments + 1);
+          actualTotalReturn / (monthlyInterest * numInstallments + 1);
         const totalLoanInterest = actualTotalReturn - totalLoanCapital;
 
         const capital = totalLoanCapital / numShareholders;
@@ -350,6 +352,7 @@ exports.getShareholderProfits = async (req, res) => {
     for (const payment of payments) {
       const loan = payment.loan;
       const numInstallments = loan.numberOfInstallments;
+      const monthlyInterest = (loan.interestRate ?? 15) / 100;
       const numShareholders = loan.shareholders.length;
 
       // Calculate Total Loan Return (sum of all group installments)
@@ -358,9 +361,10 @@ exports.getShareholderProfits = async (req, res) => {
         0
       );
       const actualTotalReturn =
-        totalLoanReturn || loan.amount * (1 + 0.15 * numInstallments);
+        totalLoanReturn || loan.amount * (1 + monthlyInterest * numInstallments);
 
-      const totalLoanCapital = actualTotalReturn / (0.15 * numInstallments + 1);
+      const totalLoanCapital =
+        actualTotalReturn / (monthlyInterest * numInstallments + 1);
       const totalLoanInterest = actualTotalReturn - totalLoanCapital;
 
       let amountToProcess = payment.installmentAmount;

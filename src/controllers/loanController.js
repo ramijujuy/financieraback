@@ -4,11 +4,11 @@ const Person = require("../models/Person");
 const CurrentAccount = require("../models/CurrentAccount");
 const Shareholder = require("../models/Shareholder");
 
-// Helper: Calcular cuotas mensuales con 15% de interés mensual
+// Helper: Calcular cuotas mensuales con la tasa de interés indicada
 // Parámetros:
 // - amount: monto base
 // - numberOfInstallments: cantidad de cuotas (2-6)
-// - interestRate: 15% (default)
+// - interestRate: tasa de interés mensual en porcentaje
 // - startDate: fecha de inicio del préstamo
 // Retorna array de cuotas con vencimiento 30 días después de cada período
 const calculateInstallments = (
@@ -45,8 +45,14 @@ const calculateInstallments = (
 // @access  Private (admin)
 exports.createLoan = async (req, res) => {
   try {
-    const { groupId, amount, numberOfInstallments, shareholderContributions, memberAmounts } =
-      req.body;
+    const {
+      groupId,
+      amount,
+      numberOfInstallments,
+      interestRate: requestedInterestRate,
+      shareholderContributions,
+      memberAmounts,
+    } = req.body;
 
     if (
       !groupId ||
@@ -66,6 +72,15 @@ exports.createLoan = async (req, res) => {
       return res.status(400).json({
         success: false,
         error: "Número de cuotas debe estar entre 2 y 6",
+      });
+    }
+
+    const interestRate =
+      requestedInterestRate === undefined ? 15 : Number(requestedInterestRate);
+    if (!Number.isFinite(interestRate) || interestRate < 0) {
+      return res.status(400).json({
+        success: false,
+        error: "La tasa de interés debe ser un número mayor o igual a 0",
       });
     }
 
@@ -191,8 +206,6 @@ exports.createLoan = async (req, res) => {
     } else {
       startDate = new Date();
     }
-    const interestRate = 15;
-
     // Calculate Group Installments (Total)
     const groupInstallments = calculateInstallments(
       amount,
